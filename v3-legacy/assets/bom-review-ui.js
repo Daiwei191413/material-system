@@ -90,12 +90,18 @@
       ].map(function(item){return '<button type="button" class="review-metric review-metric-button '+item[2]+'" data-review-filter="'+item[3]+'" aria-label="查看'+item[1]+'明细"><strong>'+item[0]+'</strong><span>'+item[1]+'</span></button>';}).join('');
       var conflicts=r.auditCounts.abnormal+(files.abnormal||0), pending=r.auditCounts.unverified+(files.unverified||0);
       var wrongCodes=r.coreIssues.filter(function(check){return check.rule==='MATERIAL_CODE_CONFLICT';});
+      var missingBrands=r.coreIssues.filter(function(check){return check.rule==='BRAND_MISSING';});
+      var brandColumn=r.coreIssues.find(function(check){return check.rule==='BRAND_COLUMN';});
       el('reviewConclusion').className='review-result-note '+(conflicts?'review-result-fail':pending?'review-result-pending':'review-result-pass');
       el('reviewConclusion').innerHTML='<strong>'+html(conflicts?'存在明确冲突，请修正后复审':pending?'存在待核实事项':'本次检查未发现异常')+'</strong>'
         +(wrongCodes.length?'<details open><summary><strong>物料编码错误 '+wrongCodes.length+' 项</strong></summary><ul>'+wrongCodes.map(function(check){
           return '<li><button type="button" class="review-action-link" data-review-evidence="'+html(check.id)+'">第'+html(check.row)+'行 '+html(check.refs)+'</button> '+html(check.cell)+'　<strong>'+html(check.observed)+' → '+html(check.suggestedCode)+'</strong></li>';
         }).join('')+'</ul></details>':'')
-        +'<p>检查范围包括物料编码与型号、位号与数量，以及常规阻容感的封装。'+(r.source?'已提供原始BOM供对照。':'位号和数量按当前表核对。')+'</p>'
+        +(brandColumn?'<p><strong>'+html(brandColumn.message)+'</strong>。'+html(brandColumn.suggestion)+'</p>':'')
+        +(missingBrands.length?'<details open><summary><strong>品牌缺失 '+missingBrands.length+' 项</strong></summary><ul>'+missingBrands.map(function(check){
+          return '<li>第'+html(check.row)+'行 '+html(check.refs)+'　'+html(check.model)+'　<strong>'+html(check.cell)+' '+html(check.observed?'占位符“'+check.observed+'”':'品牌为空')+'</strong>　<button type="button" class="review-action-link" data-review-edit="'+html(check.key)+'" data-focus-brand>补填品牌</button></li>';
+        }).join('')+'</ul></details>':'')
+        +'<p>检查物料编码与型号、品牌是否填写、位号与数量，以及常规阻容感的封装。'+(r.source?'已提供原始BOM供对照。':'位号和数量按当前表核对。')+'</p>'
         +'<details><summary>查看核对范围与依据</summary><p>'+html(r.officialVerification)+'</p></details>'
         +'<p class="review-file-counts">文件范围另计：明确冲突 '+(files.abnormal||0)+' 项，待核实 '+(files.unverified||0)+' 项，不计入物料行统计。</p>';
       el('reviewFilter').value=conflicts?'abnormal':pending?'unverified':r.auditCounts.confirmed?'confirmed':'normal';
@@ -116,7 +122,7 @@
   function renderResults(){
     if(!state.result)return;
     var filter=el('reviewFilter').value, term=el('reviewSearch').value.trim().toLowerCase();
-    var rows=state.result.auditRows.filter(function(a){return (filter==='all'||a.status===filter||(filter==='duplicates'&&(a.checks||[]).some(function(c){return c.rule==='DUPLICATE_MATERIAL_ROWS';})))&&(!term||[a.refs,a.row,a.model,a.materialCode,a.specification,a.package,a.quantity,a.inductorStatus,a.finding,rowFields(a),rowEvidence(a),a.suggestion,listText(a.uncovered),rowConfirmations(a)].join(' ').toLowerCase().includes(term));});
+    var rows=state.result.auditRows.filter(function(a){return (filter==='all'||a.status===filter||(filter==='duplicates'&&(a.checks||[]).some(function(c){return c.rule==='DUPLICATE_MATERIAL_ROWS';})))&&(!term||[a.refs,a.row,a.model,a.materialCode,a.brand,a.specification,a.package,a.quantity,a.inductorStatus,a.finding,rowFields(a),rowEvidence(a),a.suggestion,listText(a.uncovered),rowConfirmations(a)].join(' ').toLowerCase().includes(term));});
     el('reviewSummary').querySelectorAll('[data-review-filter]').forEach(function(card){card.classList.toggle('is-active',card.dataset.reviewFilter===filter);});
     el('reviewResultCount').textContent='共 '+state.result.document.rows+' 行物料，当前显示 '+Math.min(rows.length,500)+' / '+rows.length+' 条明细'+(rows.length>500?'；请搜索缩小范围，导出报告包含全部明细。':'');
     el('reviewResultBody').innerHTML=rows.slice(0,500).map(function(a){
@@ -126,7 +132,7 @@
       var basis=html(rowEvidence(a)||'未提供可用对照依据');
       if(a.expected)basis+='<div class="review-suggestion"><strong>对照内容：</strong>'+html(a.expected)+'</div>';
       if(a.suggestion)basis+='<div class="review-suggestion"><strong>建议：</strong>'+html(a.suggestion)+'</div>';
-      return '<tr><td data-label="行号">'+line+'</td><td data-label="位号 / 型号"><strong>'+html(a.refs||'未提供位号')+'</strong><div class="review-part-model">'+html(a.model||'—')+'</div><div class="review-material-code">物料编码：'+html(a.materialCode||'未提供')+'</div><div class="review-suggestion">封装：'+html(a.package||'未提供')+'；数量：'+html(a.quantity||'未提供')+'</div></td>'
+      return '<tr><td data-label="行号">'+line+'</td><td data-label="位号 / 型号"><strong>'+html(a.refs||'未提供位号')+'</strong><div class="review-part-model">'+html(a.model||'—')+'</div><div class="review-material-code">物料编码：'+html(a.materialCode||'未提供')+'</div>'+(a.brand?'<div>品牌：'+html(a.brand)+'</div>':'')+'<div class="review-suggestion">封装：'+html(a.package||'未提供')+'；数量：'+html(a.quantity||'未提供')+'</div></td>'
         +'<td data-label="核对结果"><span class="review-issue-badge review-'+html(a.status)+'">'+html(auditLabels[a.status]||a.status)+'</span></td><td data-label="待核对内容与原因">'+reason+'</td><td data-label="依据与建议">'+basis+'</td>'
         +'<td data-label="操作"><button type="button" class="review-detail-button" '+attr+'>查看全部检查项</button>'+(a.scope==='file'?'':'<button type="button" class="review-detail-button" data-review-edit="'+html(a.key)+'">修改本行</button>'+((state.result.duplicateGroups||[]).some(function(g){return g.rows.some(function(r){return r.key===a.key;});})?'<button type="button" class="review-detail-button" data-review-merge="'+html(a.key)+'">编辑并确认归并</button>':''))+'</td></tr>';
     }).join('')||'<tr><td colspan="6" class="review-empty">当前筛选条件下没有核对明细。</td></tr>';
@@ -155,10 +161,10 @@
     try{
       var r=state.result, wb=XLSX.utils.book_new(), files=r.fileCounts||{abnormal:0,unverified:0};
       var overview=[['项目','内容'],['文件',r.document.name],['文件SHA256',r.document.hash],['物料行数',r.auditCounts.total],['自动检查通过',r.auditCounts.normal],['人工已确认',r.auditCounts.confirmed||0],['待核实',r.auditCounts.unverified],['明确冲突',r.auditCounts.abnormal],['文件范围明确冲突',files.abnormal||0],['文件范围待核实',files.unverified||0],['审查结论',r.conclusion],['检查范围',r.officialVerification],['状态说明','自动检查通过仅代表当前规则覆盖的项目相符；人工确认仅适用于对应检查项；未覆盖项目见逐行明细。'],['源文件',r.source?r.source.name:'未提供'],['源文件SHA256',r.source?r.source.hash:'未提供'],['规则版本',r.version]];
-      var header=['原行号','位号','型号','物料编码','规格描述','封装','数量','电感库状态','核对结果','涉及字段','具体原因','对照内容','依据','建议操作','已检查字段','尚未覆盖','人工确认记录'];
-      var details=[header].concat(r.auditRows.map(function(a){return [a.scope==='file'?'文件范围':a.row,a.refs,a.model,a.materialCode||'',a.specification,a.package,a.quantity,a.inductorStatus||'',auditLabels[a.status],rowFields(a),a.finding,a.expected||'',rowEvidence(a),a.suggestion||'',listText(a.checkedFields),listText(a.uncovered),rowConfirmations(a)];}));
+      var header=['原行号','位号','型号','物料编码','规格描述','封装','数量','电感库状态','核对结果','涉及字段','具体原因','对照内容','依据','建议操作','已检查字段','尚未覆盖','人工确认记录','品牌'];
+      var details=[header].concat(r.auditRows.map(function(a){return [a.scope==='file'?'文件范围':a.row,a.refs,a.model,a.materialCode||'',a.specification,a.package,a.quantity,a.inductorStatus||'',auditLabels[a.status],rowFields(a),a.finding,a.expected||'',rowEvidence(a),a.suggestion||'',listText(a.checkedFields),listText(a.uncovered),rowConfirmations(a),a.brand||''];}));
       var checkDetails=[['检查编号','原行号','位号','字段','原单元格','核对结果','当前内容','对照内容','具体原因','依据','建议操作','人工确认记录']].concat(r.checks.map(function(check){return [check.id,check.key?check.row:'文件范围',check.refs,check.field,(check.sheet?check.sheet+'!':'')+(check.cell||'文件范围'),outcomeLabels[outcome(check)],check.observed,check.expected,check.message,check.source,check.suggestion,confirmationText(check.confirmation)];}));
-      [['审查结论',overview],['逐行核对明细',details],['检查项明细',checkDetails]].forEach(function(pair){var sheet=XLSX.utils.aoa_to_sheet(pair[1]);sheet['!cols']=pair[0]==='审查结论'?[{wch:25},{wch:100}]:pair[0]==='逐行核对明细'?[10,24,28,22,48,18,10,28,18,22,70,40,45,50,28,60,60].map(function(w){return {wch:w};}):[12,10,24,18,25,18,45,45,70,45,50,60].map(function(w){return {wch:w};});if(pair[0]!=='审查结论')sheet['!autofilter']={ref:sheet['!ref']};XLSX.utils.book_append_sheet(wb,sheet,pair[0]);});
+      [['审查结论',overview],['逐行核对明细',details],['检查项明细',checkDetails]].forEach(function(pair){var sheet=XLSX.utils.aoa_to_sheet(pair[1]);sheet['!cols']=pair[0]==='审查结论'?[{wch:25},{wch:100}]:pair[0]==='逐行核对明细'?[10,24,28,22,48,18,10,28,18,22,70,40,45,50,28,60,60,22].map(function(w){return {wch:w};}):[12,10,24,18,25,18,45,45,70,45,50,60].map(function(w){return {wch:w};});if(pair[0]!=='审查结论')sheet['!autofilter']={ref:sheet['!ref']};XLSX.utils.book_append_sheet(wb,sheet,pair[0]);});
       if(state.edits.length)window.BOMReviewEdit.appendSheet(wb,XLSX,'本次修改记录',window.BOMReviewEdit.logRows(state.edits));
       XLSX.writeFile(wb,'线下BOM审查报告_'+new Date().toISOString().replace(/[:.]/g,'-')+'.xlsx');
     }catch(error){message('报告导出失败：'+error.message,'error');}
@@ -298,7 +304,14 @@
     el('reviewFilter').addEventListener('change',renderResults);el('reviewSearch').addEventListener('input',renderResults);
     el('reviewRowSearch').addEventListener('input',preview);el('reviewActuals').addEventListener('input',invalidate);
     el('reviewPanel').addEventListener('click',function(ev){
-      var edit=ev.target.closest('[data-review-edit], [data-review-merge]');if(edit){openEdit(edit.dataset.reviewEdit||edit.dataset.reviewMerge,!!edit.dataset.reviewMerge);return;}
+      var edit=ev.target.closest('[data-review-edit], [data-review-merge]');if(edit){
+        openEdit(edit.dataset.reviewEdit||edit.dataset.reviewMerge,!!edit.dataset.reviewMerge);
+        if(edit.hasAttribute('data-focus-brand') && el('reviewEditDialog').open){
+          var brandInput=el('reviewEditContent').querySelector('[data-edit-col="'+state.primary.doc.mapping['品牌']+'"]');
+          if(brandInput){brandInput.focus();brandInput.select();}
+        }
+        return;
+      }
       var filterCard=ev.target.closest('[data-review-filter]');
       if(filterCard){el('reviewFilter').value=filterCard.dataset.reviewFilter;renderResults();return;}
       var target=ev.target.closest('[data-review-evidence], [data-review-row]');if(target)evidence(target.dataset.reviewEvidence,target.dataset.reviewRow);

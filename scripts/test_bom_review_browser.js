@@ -16,7 +16,7 @@ function fixture(fixed=false){
  const w=X.utils.book_new();X.utils.book_append_sheet(w,X.utils.aoa_to_sheet(matrix),'单板BOM');return {name:fixed?'fixed.xlsx':'sample.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:Buffer.from(X.write(w,{type:'array',bookType:'xlsx'}))};
 }
 const inputs=[process.env.BOM_REVIEW_PRIMARY_FILE||fixture(),process.env.BOM_REVIEW_SOURCE_FILE||fixture(true)];
-const evidenceHeaders=['型号','封装','位号','数量','参数描述','备注','立创编号'];
+const evidenceHeaders=['型号','封装','位号','数量','参数描述','备注','立创编号','品牌'];
 const screenshotRows=[
  {'位号':'C14','型号':'RVT1H101M0607','封装':'RVT1H101M0607','数量':1,'参数描述':'容量：100uF, 精度：±20%, 额定电压：50V, 电容体直径：6.3mm'},
  {'位号':'C16','型号':'1nF','封装':'SC1812','数量':1,'参数描述':'MLCC 1nF ±10% 2000V X7R SMD 1812'},
@@ -24,7 +24,7 @@ const screenshotRows=[
  {'位号':'RV1','型号':'820KD14J','封装':'820KD14J','数量':1,'参数描述':'压敏电压：82V；钳位电压：135V'},
  {'位号':'U33,U34,U38','型号':'SAFEA2G45MB0F0A','封装':'SAFEA2G45MB0F0A','数量':3,'参数描述':'中心频率：2442MHz；阻抗：50Ω；插入损耗：2.4dB'},
  {'位号':'Y3','型号':'CN4025M00010T5074162','封装':'SMD-2016_4P','数量':1,'参数描述':'贴片晶体；频率：25MHz；频率偏差：±10ppm；负载电容：10pF'}
-].map(r=>({...r,'备注':'参数待核实（详见补齐报告）'}));
+].map(r=>({...r,'品牌':'测试厂商','备注':'参数待核实（详见补齐报告）'}));
 const specificWarnings=['电容体高度未取得官方依据','耐压2000V来源待核实','电感精度缺少规格书佐证','压敏电压82V未取得对应料号资料','带宽未取得官方规格书','晶体负载电容10pF待核实'];
 function evidenceFixture(rows, details=[], records=[], name='evidence.xlsx'){
  const wb=X.utils.book_new();X.utils.book_append_sheet(wb,X.utils.aoa_to_sheet([evidenceHeaders,...rows.map(r=>evidenceHeaders.map(h=>r[h]??''))]),'单板BOM');
@@ -36,7 +36,7 @@ function signedSourceRecord(row,sourceRows){
  return {schema:1,ref:row['位号'],model:row['型号'],signature:E.rowSignature(row),sourceSignature:E.sourceSignature(sourceDoc,row['位号']),entries:[{kind:'model',reason:'型号对应关系待确认',action:'已核实型号对应关系，保留源型号及当前采购编号',time:'2026-11-04T10:00:00+08:00',confirmed:true,resolved:true,note:row['备注'],fields:['型号'],source:{model:row['型号'],package:row['封装'],code:row['立创编号']},official:{model:'CATALOG-CHIP',package:'QFN32',code:'C10001'}}]};
 }
 async function sourceChangeScenario(page,label){
- const row={'型号':'CUSTOM-CHIP','封装':'QFN32','位号':'U1','数量':1,'参数描述':'收发芯片','备注':'人工确认：型号对应关系待确认；处理=已核实型号对应关系，保留源型号及当前采购编号','立创编号':'C10001'};
+ const row={'品牌':'测试厂商','型号':'CUSTOM-CHIP','封装':'QFN32','位号':'U1','数量':1,'参数描述':'收发芯片','备注':'人工确认：型号对应关系待确认；处理=已核实型号对应关系，保留源型号及当前采购编号','立创编号':'C10001'};
  const original={...row,'型号':'CATALOG-CHIP','备注':''};
  await page.locator('#reviewFile').setInputFiles(evidenceFixture([row],[],[signedSourceRecord(row,[original])],'same-target.xlsx'));
  await page.waitForFunction(()=>BOM_REVIEW_UI.state.primary?.valid);
@@ -143,8 +143,8 @@ async function sourceChangeScenario(page,label){
    // Current conversion handoff retains a row-bound confirmation snapshot.
    await page.setViewportSize({width:1440,height:1000});
    await page.evaluate(async()=>{
-    const h=['型号','封装','位号','数量','参数描述','备注','立创编号'];
-    const row={'型号':'CUSTOM-CHIP','封装':'QFN32','位号':'U1','数量':'1','参数描述':'收发芯片','备注':'人工确认：型号对应关系待确认；处理=已核实型号对应关系，保留源型号及当前采购编号','立创编号':'C10001'};
+    const h=['型号','封装','位号','数量','参数描述','备注','立创编号','品牌'];
+    const row={'品牌':'测试厂商','型号':'CUSTOM-CHIP','封装':'QFN32','位号':'U1','数量':'1','参数描述':'收发芯片','备注':'人工确认：型号对应关系待确认；处理=已核实型号对应关系，保留源型号及当前采购编号','立创编号':'C10001'};
     const swb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(swb,XLSX.utils.aoa_to_sheet([h,h.map(f=>f==='型号'?'CATALOG-CHIP':f==='备注'?'':row[f]??'')]),'BOM');
     const sourceDoc=BOMReview.readWorkbook(swb,XLSX,{name:'original-alias.xlsx'});
     const context={details:[],records:[{schema:1,ref:row['位号'],model:row['型号'],signature:BOMReview.rowSignature(row),sourceSignature:BOMReview.sourceSignature(sourceDoc,row['位号']),entries:[{kind:'model',reason:'型号对应关系待确认',action:'已核实型号对应关系，保留源型号及当前采购编号',time:'2026-11-04T10:00:00+08:00',confirmed:true,resolved:true,note:row['备注'],fields:['型号'],source:{model:'CUSTOM-CHIP',package:'QFN32',code:'C10001'},official:{model:'CATALOG-CHIP',package:'QFN32',code:'C10001'}}]}]};
@@ -156,7 +156,7 @@ async function sourceChangeScenario(page,label){
    assert(confirmed.checks.some(c=>c.rule==='MATERIAL_CODE_COLUMN'&&c.outcome==='pending'),'Absent company code column must remain visible as file-scope coverage');
    await page.locator('#reviewFilter').selectOption('confirmed');
    assert((await page.locator('#reviewResultBody').innerText()).includes('人工已确认'));
-   const savedAlias={'型号':'CUSTOM-CHIP','封装':'QFN32','位号':'U1','数量':1,'参数描述':'收发芯片','备注':'人工确认：型号对应关系待确认；处理=已核实型号对应关系，保留源型号及当前采购编号','立创编号':'C10001'};
+   const savedAlias={'品牌':'测试厂商','型号':'CUSTOM-CHIP','封装':'QFN32','位号':'U1','数量':1,'参数描述':'收发芯片','备注':'人工确认：型号对应关系待确认；处理=已核实型号对应关系，保留源型号及当前采购编号','立创编号':'C10001'};
    const savedRecord=signedSourceRecord(savedAlias,[{...savedAlias,'型号':'CATALOG-CHIP','备注':''}]);
    await page.locator('#reviewFile').setInputFiles(evidenceFixture([savedAlias],[],[savedRecord],'saved-confirmed.xlsx'));
    await page.waitForFunction(()=>BOM_REVIEW_UI.state.primary?.valid);await page.locator('#reviewRun').click();
@@ -169,7 +169,7 @@ async function sourceChangeScenario(page,label){
    await page.locator('#reviewFile').setInputFiles(evidenceFixture([{...savedAlias,'型号':'EDITED-CHIP'}],[],[savedRecord],'edited-after-confirmation.xlsx'));
    await page.waitForFunction(()=>BOM_REVIEW_UI.state.primary?.valid);await page.locator('#reviewRun').click();
    assert.equal(await page.evaluate(()=>BOM_REVIEW_UI.state.result.auditCounts.confirmed),0,'Edited workbook reused stale confirmation');
-   const noEvidence=[{'型号':'CUSTOM-CHIP','封装':'QFN32','位号':'U1','数量':1,'参数描述':'收发芯片','备注':'人工确认：型号对应关系待确认','立创编号':'C10001'}];
+   const noEvidence=[{'品牌':'测试厂商','型号':'CUSTOM-CHIP','封装':'QFN32','位号':'U1','数量':1,'参数描述':'收发芯片','备注':'人工确认：型号对应关系待确认','立创编号':'C10001'}];
    await page.locator('#reviewFile').setInputFiles(evidenceFixture(noEvidence));await page.waitForFunction(()=>BOM_REVIEW_UI.state.primary?.valid);await page.locator('#reviewRun').click();
    const fresh=await page.evaluate(()=>BOM_REVIEW_UI.state.result);assert.equal(fresh.auditCounts.confirmed,0);assert.equal(fresh.auditCounts.unverified,1,'New upload inherited unrelated confirmation');
    const changedSource=await sourceChangeScenario(page,label);

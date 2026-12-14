@@ -26,11 +26,11 @@ function analyze(rows, source, context) { return E.analyze(doc(rows, context), s
 function issues(result) { return result.checks.filter(c => ['pending','conflict'].includes(c.outcome)); }
 function outcome(result, rule, expected) { assert(result.checks.some(c=>c.rule===rule&&c.outcome===expected), rule+' should be '+expected+'\n'+JSON.stringify(result.checks)); }
 const c16={'位号':'C16','型号':'1nF','参数描述':'MLCC 1nF ±10% 2000V X7R SMD 1812','封装':'SC1812','数量':'1'};
-const chip={'位号':'U1','型号':'CUSTOM-CHIP','参数描述':'收发芯片','封装':'QFN32','数量':'1','立创编号':'C10001'};
+const chip={'品牌':'测试厂商','位号':'U1','型号':'CUSTOM-CHIP','参数描述':'收发芯片','封装':'QFN32','数量':'1','立创编号':'C10001'};
 const cases=[];
 function check(name, fn) { fn(); cases.push(name); }
 check('pin header with repeated model and footprint needs a field-specific review', () => {
-  const row = {'物料名称':'排针','位号':'J8','数量':'1','型号':'DPI_2_54_7P','封装':'DPI_2_54_7P'};
+  const row = {'品牌':'测试厂商','物料名称':'排针','位号':'J8','数量':'1','型号':'DPI_2_54_7P','封装':'DPI_2_54_7P'};
   const rule = 'PIN_HEADER_MODEL_FOOTPRINT';
   const result = analyze([row], [row]);
   const finding = result.checks.find(c => c.rule === rule);

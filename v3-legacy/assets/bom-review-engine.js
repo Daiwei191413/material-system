@@ -4,7 +4,7 @@
   else root.BOMReview = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this, function(){
   'use strict';
-  var VERSION = '1.7.0';
+  var VERSION = '1.8.0';
   var ALIASES = {
     '物料编码':['物料编码','料号','Part Number'], '物料名称':['物料名称','名称','Description','物料描述'],
     '型号':['型号','Comment','Comment型号','Value','value','规格型号','Part'],
@@ -12,7 +12,7 @@
     '封装':['封装','Footprint','Footprint封装','Package','封装规格'],
     '位号':['位号','Designator','Designator位号','Reference','RefDes','Ref'],
     '数量':['数量','Quantity','QTY','qty','用量','Count'], '单位':['单位','Unit'],
-    '品牌':['品牌','Brand','Manufacturer','厂商'],
+    '品牌':['品牌','Brand','Manufacturer','厂商','制造商','生产厂家','厂家','生产厂商','厂牌','品牌/厂家','品牌/制造商'],
     '立创编号':['立创编号','LCSC','LCSC编号','嘉立创元件编号','嘉立创编号','嘉立创编码','嘉立创元件编码','立创编码','LCSC PartNumber'],
     '备注':['备注','Note','Remark','说明'], 'DNP':['DNP','dnp','不上板','不贴','不焊','是否DNP','上板','是否上板']
   };
@@ -175,6 +175,26 @@
     if(/电阻|resistor/i.test(name)||/^SR/i.test(v['封装']||''))return value(v['型号'],'resistor');
     return null;
   }
+  // Only for offline review. Conversion still requires an inductor brand.
+  // A designator or a footprint alone cannot establish a component type.
+  function brandExemption(v, modelNominal){
+    var name=text(v['物料名称']).normalize('NFKC');
+    var model=text(v['型号']).normalize('NFKC');
+    var spec=text(v['参数描述']).normalize('NFKC');
+    if(/(?:屏蔽罩(?:上盖|底框)?|屏蔽盖|屏蔽框|shield(?:ing)?\s*(?:can|cover|frame))$/i.test(name||model))return '屏蔽罩';
+    if(/(?:PCB(?:板)?|印制电路板|印刷电路板|裸板|光板)$/i.test(name||model)||/^类别\s*:\s*PCB\b/i.test(spec))return 'PCB';
+    if(/磁珠|共模|耦合电感|功率电感|射频电感|滤波器|压敏|热敏|光敏|可调|电位器|排阻|排容|电阻阵列|电容阵列|电解|钽电容|超级电容|安规电容|ferrite|choke|thermistor|varistor|electrolytic|tantalum|supercapacitor|power inductor/i.test([name,model,spec].join(' ')))return '';
+    var type=(name||spec.split(/[,，;；:]/)[0]).replace(/\s+/g,'');
+    type=type.replace(/\((?:MLCC|贴片|陶瓷|SMD|电容|电阻|电感)\)$/i,'');
+    if(/^(?:常规|普通|贴片|片式|贴片式|SMD|多层|独石|陶瓷|瓷片|积层|厚膜|薄膜|绕线|叠层|高频|精密|固定|金属膜)*(?:电容器?|电阻器?|电感器?|MLCC|capacitor|resistor|inductor)$/i.test(type))return '常规阻容感';
+    if(!name && (modelNominal || /^(?:MLCC|陶瓷电容|贴片电容|厚膜电阻|薄膜电阻|绕线电感|贴片电感)(?:\s|[,，]|$)/i.test(spec)))return '常规阻容感';
+    return '';
+  }
+  function hasReviewBrand(raw){
+    var value=text(raw).normalize('NFKC').replace(/[\s\u200B-\u200D\uFEFF]/g,'');
+    return /[\p{L}\p{N}]/u.test(value)
+      && !/^(?:未知|无|暂无|无品牌|未指定品牌|品牌不限|不指定|未填(?:写)?|待定|待补(?:充|齐)?|待确认|待核实|未提供|未指定|未分类|不详|通用|国产|不限|其他|其它|嘉立创SMT|客户邮寄|【?邮寄专用】?|UNKNOWN|#?N\/?A|NULL|NONE|TBD|TBC)$/i.test(value);
+  }
   function rowRole(row, options){
     if(options.roles && options.roles[row.key] && options.roles[row.key]!=='auto')return options.roles[row.key];
     if(/替代料|备选料|alternative|\bALT\b/i.test(row.values['备注']||''))return 'alternative';
@@ -280,7 +300,7 @@
     ['型号','参数描述','封装','位号','数量'].forEach(function(field){if(doc.mapping[field]==null)emit(null,'MISSING_COLUMN','pending',field,'未映射'+field+'列，对应检查未完成');});
     if(materialLibrary&&doc.mapping['物料编码']==null)emit(null,'MATERIAL_CODE_COLUMN','pending','物料编码','未识别公司物料编码列，本次未完成编码与标准库核对');
     if(source){source.rows.forEach(function(row){if(rowRole(row,{})!=='main')return;unique(refs(row.values['位号']).values).forEach(function(ref){if(!sourceIndex.has(ref))sourceIndex.set(ref,[]);sourceIndex.get(ref).push(row);});});}
-    var matchedRefs=new Set(), seenRefs=new Set();
+    var matchedRefs=new Set(), seenRefs=new Set(), unmappedBrands=[];
     doc.rows.forEach(function(row){
       var v=row.values, role=rowRole(row,options), split=refs((role==='alternative'&&options.bindings&&options.bindings[row.key])||v['位号']), rr=split.values, main=role==='main';
       var mv=modelValue(row), sd=specData(v['参数描述']), fp=packageInfo(v['封装']), excluded=assembly(row);
@@ -298,6 +318,17 @@
       if(excluded.conflict)emit(row,'ASSEMBLY_CONFLICT','error','DNP','多个上板/DNP字段互相矛盾');
       if(excluded.unknown.length)emit(row,'ASSEMBLY_UNKNOWN','pending','DNP','存在无法识别的上板/DNP状态',excluded.unknown.map(function(f){return f.header+':'+f.value;}).join('；'));
       if(excluded.excluded)emit(row,'DNP_SCOPE','matched','DNP','已识别为空贴/DNP；保留原数量，不将其计为待装主料');
+      if(!excluded.excluded || excluded.conflict){
+        var exemption=brandExemption(v,mv);
+        if(exemption)emit(row,'BRAND_EXEMPT','matched','品牌',exemption+'允许不填品牌');
+        else if(!row.cells['品牌']){
+          unmappedBrands.push('第'+row.row+'行 '+(text(v['位号'])||text(v['型号'])));
+          emit(row,'BRAND_UNMAPPED','coverage','品牌','未识别品牌列，本行品牌必填，尚未核对');
+        }else if(!hasReviewBrand(v['品牌'])){
+          var brandIssue=emit(row,'BRAND_MISSING','error','品牌',text(v['品牌'])?'品牌缺失，当前内容“'+text(v['品牌'])+'”是占位符':'品牌缺失，品牌栏为空','实际品牌或制造商名称','线下BOM品牌必填规则');
+          brandIssue.model=text(v['型号']);
+        }else emit(row,'BRAND_PRESENT','matched','品牌','已填写品牌，未验证品牌与型号的对应关系');
+      }
       var qty=text(v['数量']), unit=text(v['单位']).toUpperCase(), countUnit=!unit||/^(PCS|PC|个|只|颗|件)$/.test(unit);
       if(!qty&&doc.mapping['数量']!=null)emit(row,'MISSING_QUANTITY','pending','数量','原数量为空，审查未按位号自动补数量');
       else if(qty){
@@ -526,7 +557,11 @@
       var board=function(name){var m=text(name).match(/TP\d+[-_][A-Za-z0-9]+/i);return m?m[0].toUpperCase():'';};
       if(board(doc.name)&&board(source.name)&&board(doc.name)!==board(source.name))emit(null,'SOURCE_BOARD','warning','','两份文件的板卡标识不同，来源范围需确认',source.name,'文件名');
     }
+    if(unmappedBrands.length){
+      emit(null,'BRAND_COLUMN','error','品牌','未识别品牌列，需检查 '+unmappedBrands.length+' 行必填品牌的器件，包括'+unmappedBrands.slice(0,5).join('、')+(unmappedBrands.length>5?'等':''),'品牌或制造商列');
+    }
     function category(c){
+      if(c.field==='品牌')return 'brand';
       var rule=c.rule;
       if(/^MATERIAL_CODE|^MATERIAL_LIBRARY/.test(rule))return 'model';
       if(rule==='DUPLICATE_MATERIAL_ROWS')return 'model';
@@ -555,6 +590,7 @@
         package:c.core?'核实实际尺寸并修正封装后重新审查':'核对尺寸或焊盘别名，保留本次确认依据',
         reference:'按原始BOM修正位号，去除重复或补齐遗漏',
         quantity:c.core?'核实装配范围并修正数量':'补充数量或计数依据后重新审查',
+        brand:c.rule==='BRAND_COLUMN'?'请在文件识别设置中指定品牌列，或补充品牌列后复审':'点击“修改本行”，按采购资料填写实际品牌并保存复审',
         file:'确认文件、工作表和字段识别设置后重新审查'
       }[c.category]||(c.status==='error'?'对照原单元格及实际装配资料修订后复审':'补充可靠来源后复审'));
       if(/PENDING_NOTE|SUPPLEMENT_PENDING/.test(c.rule))c.suggestion='查看该行补齐报告和原备注，补充具体器件资料；缺参允许导出不等于参数已核实';
@@ -588,7 +624,7 @@
       else if(doc.mapping['物料编码']==null)uncovered.push('未识别公司物料编码列，未完成公司编码核对');
       return {
         id:'ROW:'+row.key,key:row.key,scope:'row',sheet:row.sheet,row:row.row,
-        refs:text(row.values['位号']),model:text(row.values['型号']),materialCode:text(row.values['物料编码']),materialCandidates:[].concat.apply([],rowChecks.map(function(c){return c.materialCandidates||[];})),specification:text(row.values['参数描述']),
+        refs:text(row.values['位号']),model:text(row.values['型号']),materialCode:text(row.values['物料编码']),brand:text(row.values['品牌']),materialCandidates:[].concat.apply([],rowChecks.map(function(c){return c.materialCandidates||[];})),specification:text(row.values['参数描述']),
         package:text(row.values['封装']),quantity:text(row.values['数量']),inductorStatus:rfLibraryStatus(row.values['备注']),status:status,
         abnormalFields:fields,pendingFields:unique(unknown.flatMap(function(c){return c.fields||[c.field];}).filter(Boolean)),checkedFields:unique(rowChecks.filter(function(c){return c.status==='matched';}).map(function(c){return c.field;}).filter(Boolean)),
         checks:rowChecks,confirmedChecks:confirmed,confirmations:confirmed.map(function(c){return c.confirmation;}),uncovered:uncovered,
@@ -612,11 +648,11 @@
       unverified:rowAudits.filter(function(a){return a.status==='unverified';}).length
     };
     var counts={error:0,warning:0,pending:0,matched:0,coverage:0};checks.forEach(function(c){counts[c.status]++;});
-    var categoryCounts={model:0,package:0,reference:0,quantity:0,file:0};coreIssues.forEach(function(c){categoryCounts[c.category]++;});
+    var categoryCounts={brand:0,model:0,package:0,reference:0,quantity:0,file:0};coreIssues.forEach(function(c){categoryCounts[c.category]++;});
     var fileCounts={abnormal:fileAudits.filter(function(a){return a.status==='abnormal';}).length,unverified:fileAudits.filter(function(a){return a.status==='unverified';}).length};
     var settings=JSON.parse(JSON.stringify({roles:options.roles||{},bindings:options.bindings||{},actuals:options.actuals||[]}));
     if(materialLibrary)settings.materialLibrary={status:materialLibrary.status,count:materials.records.length,source:materialLibrary.source||'公司标准库'};
-    return {version:VERSION,time:new Date().toISOString(),document:{name:doc.name,hash:doc.hash,sheet:doc.sheet,headerRow:doc.headerRow,rows:doc.rows.length},source:source?{name:source.name,hash:source.hash,sheet:source.sheet}:null,checks:checks,duplicateGroups:duplicateGroups,issues:issues,coreIssues:coreIssues,advisories:advisories,rowAudits:rowAudits,auditRows:auditRows,auditCounts:auditCounts,fileCounts:fileCounts,categoryCounts:categoryCounts,counts:counts,affectedRows:unique(coreIssues.map(function(c){return c.key;}).filter(Boolean)).length,affectedRefs:unique([].concat.apply([],coreIssues.map(function(c){return refs(c.refs||c.expected).values;}))).length,sourceCoverage:source?{matchedRefs:matchedRefs.size,totalRefs:seenRefs.size}:null,settings:settings,conclusion:coreIssues.length?'发现'+auditCounts.abnormal+'行明确冲突，文件范围冲突'+fileCounts.abnormal+'项':advisories.length?'当前存在待核实事项，详见逐行依据':'当前规则覆盖的检查项通过',officialVerification:'本次执行BOM字段一致性及公司规则检查；'+(materialLibrary?'公司物料编码依据本次已加载标准库核对（状态：'+materialStatus+'，'+materials.records.length+'条编码记录）。':'未接入公司物料编码核对。')+'未重新联网核验全部商品参数；人工确认按事项承接，未覆盖范围逐行列出。'};
+    return {version:VERSION,time:new Date().toISOString(),document:{name:doc.name,hash:doc.hash,sheet:doc.sheet,headerRow:doc.headerRow,rows:doc.rows.length},source:source?{name:source.name,hash:source.hash,sheet:source.sheet}:null,checks:checks,duplicateGroups:duplicateGroups,issues:issues,coreIssues:coreIssues,advisories:advisories,rowAudits:rowAudits,auditRows:auditRows,auditCounts:auditCounts,fileCounts:fileCounts,categoryCounts:categoryCounts,counts:counts,affectedRows:unique(coreIssues.map(function(c){return c.key;}).filter(Boolean)).length,affectedRefs:unique([].concat.apply([],coreIssues.map(function(c){return refs(c.refs||c.expected).values;}))).length,sourceCoverage:source?{matchedRefs:matchedRefs.size,totalRefs:seenRefs.size}:null,settings:settings,conclusion:coreIssues.length?'发现'+auditCounts.abnormal+'行明确冲突，文件范围冲突'+fileCounts.abnormal+'项':advisories.length?'当前存在待核实事项，详见逐行依据':'当前规则覆盖的检查项通过',officialVerification:'本次执行BOM字段一致性及公司规则检查。常规电容、电阻、电感、PCB、屏蔽罩可不填品牌，其他器件检查品牌是否填写，不核验品牌真伪。'+(materialLibrary?'公司物料编码依据本次已加载标准库核对（状态：'+materialStatus+'，'+materials.records.length+'条编码记录）。':'未接入公司物料编码核对。')+'未重新联网核验全部商品参数；人工确认按事项承接，未覆盖范围逐行列出。'};
   }
   return {VERSION:VERSION,FIELDS:FIELDS,ALIASES:ALIASES,text:text,column:column,rowSignature:rowSignature,sourceSignature:sourceSignature,mapping:mapping,detectHeader:detectHeader,readWorkbook:readWorkbook,refs:refs,value:value,equal:equal,packageInfo:packageInfo,specData:specData,assembly:assembly,analyze:analyze};
 });
