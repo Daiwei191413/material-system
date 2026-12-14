@@ -20,6 +20,16 @@ function parse(result,item){return E.readWorkbook(result.wb,X,{name:item.name,ha
 function unchanged(item,before){assert.equal(JSON.stringify(item),before,'Original workbook/document must not mutate');}
 function rejects(item,opts,match){const before=JSON.stringify(item);assert.throws(()=>D.change(item,opts,X),match);unchanged(item,before);}
 const cases=[];function test(name,fn){try{fn();cases.push({name,pass:true});}catch(e){cases.push({name,pass:false,error:e.stack});}}
+test('legacy XLS shared document properties survive editing and XLSX serialization',()=>{
+  const item=fixture();
+  item.wb.Props={FMTID:['02d5cdd59c2e1b10939708002b2cf9ae','05d5cdd59c2e1b10939708002b2cf9ae'],Title:'测试板'};
+  item.wb.Custprops=item.wb.Props;
+  const edited=D.change(item,options(item,{merge:false,patch:{'物料编码':'1-IC-03-00031'}}),X);
+  const bytes=X.write(D.clone(edited.wb),{type:'buffer',bookType:'xlsx'});
+  const saved=X.read(bytes,{type:'buffer'});
+  assert.equal(saved.Sheets['单板BOM'].A2.v,'1-IC-03-00031');
+  assert.equal(saved.Props.Title,'测试板');
+});
 test('L3 R13 R14 merge into one row with exact refs and quantity three',()=>{const item=fixture(),before=JSON.stringify(item),result=D.change(item,options(item),X),doc=parse(result,item);assert.equal(doc.rows.length,1);assert.deepEqual(E.refs(doc.rows[0].values['位号']).values,['L3','R13','R14']);assert.equal(doc.rows[0].values['数量'],'3');assert.equal(E.analyze(doc,null).duplicateGroups.length,0);assert.equal(result.wb.Sheets['单板BOM']['!rows'][2].hidden,true);unchanged(item,before);});
 test('other sheets cell styles widths row dimensions and untouched custom data survive',()=>{const headers=[...E.FIELDS,'自定义采购说明'],item=fixture([{...base,'自定义采购说明':'first'},{...second,'自定义采购说明':'second'}],headers,wb=>{const s=wb.Sheets['单板BOM'];s.A2.s={font:{bold:true}};s['!cols']=[{wch:21}];s['!rows']=[{hpt:24},{hpt:31}];}),before=JSON.stringify(item),opts=options(item);opts.values[headers.length-1]='人工选定采购说明';const result=D.change(item,opts,X);assert.deepEqual(result.wb.Sheets['封面'],item.wb.Sheets['封面']);assert.deepEqual(result.wb.Sheets['已有记录'],item.wb.Sheets['已有记录']);assert.deepEqual(result.wb.Sheets['单板BOM'].A2.s,{font:{bold:true}});assert.equal(result.wb.Sheets['单板BOM']['!rows'][1].hpt,31);assert.equal(result.wb.Sheets['单板BOM']['!cols'][0].wch,21);assert.equal(parse(result,item).rows[0].raw[headers.length-1],'人工选定采购说明');unchanged(item,before);});
 test('without confirmation reviewer or basis edits are rejected without mutation',()=>{for(const patch of [{confirmed:false},{reviewer:' '},{reason:''}]){const item=fixture();rejects(item,options(item,patch),/确认/);}});

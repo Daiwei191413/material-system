@@ -17,6 +17,32 @@ function expect(r,rule,outcome){const c=codeChecks(r).find(c=>c.rule===rule);ass
 function manualContext(r){const source=document([r]);return {details:[],records:[{schema:1,ref:r['位号'],signature:E.rowSignature(r),sourceSignature:E.sourceSignature(source,r['位号']),details:[],entries:['model','package'].map(kind=>({kind,confirmed:true,resolved:true,reason:'本次人工确认'+kind,action:'按实际器件资料确认',time:'2026-11-04T10:00:00+08:00',note:''}))}]};}
 const passed=[];
 function test(name,fn){fn();passed.push(name);}
+const mcu = {'物料编码':'1-1C-03-00031','型号':'N32WB031KEQ6-2','封装':'QFN32_N32WB031KEQ6','位号':'U11','数量':1};
+const mcuRecord = {material_code:'1-IC-03-00031',model:mcu['型号'],package:'QFN32'};
+test('U11 shows the exact character and suggested code, then passes after a code-only edit',()=>{
+  const result = run([mcu],[mcuRecord]);
+  const issue = expect(result,'MATERIAL_CODE_CONFLICT','conflict');
+  assert.equal(issue.suggestedCode,mcuRecord.material_code);
+  assert.match(issue.message,/第3位 数字 1 → 字母 I/);
+  assert.equal(result.rowAudits[0].status,'abnormal');
+  expect(run([{...mcu,'物料编码':issue.suggestedCode}],[mcuRecord]),'MATERIAL_CODE_MATCH','passed');
+});
+test('a similar-looking code alone cannot prove a footprint or component match',()=>{
+  for (const footprint of ['QFN48_N32WB031KEQ6','QFN32_OTHER123','QFN32_N32WB031KEQ6-3','QFN32_5X5','QFN32_N32WB031KEQ6_0.5','']) {
+    const issue = expect(run([{...mcu,'封装':footprint}],[mcuRecord]),'MATERIAL_CODE_UNKNOWN','pending');
+    assert(!issue.suggestedCode);
+    assert(issue.expected.includes(mcuRecord.material_code));
+  }
+  const other = {...mcuRecord,material_code:'1-IC-03-00032',package:'QFN48'};
+  expect(run([mcu],[mcuRecord,other]),'MATERIAL_CODE_CANDIDATES','pending');
+  expect(run([mcu],[mcuRecord,{...other,material_code:mcuRecord.material_code,model:'OTHER'}]),'MATERIAL_CODE_UNKNOWN','pending');
+  expect(run([mcu],[mcuRecord],'loading'),'MATERIAL_LIBRARY_UNAVAILABLE','pending');
+});
+test('zero and letter O are distinguished even for exact package matches',()=>{
+  const input = {...mcu,'物料编码':'1-IC-03-0O031','封装':'QFN32'};
+  const issue = expect(run([input],[mcuRecord]),'MATERIAL_CODE_CONFLICT','conflict');
+  assert.match(issue.message,/第10位 字母 O → 数字 0/);
+});
 test('unique model and normalized package reverse lookup detects fabricated Y4 wrong code',()=>{const r=run();const c=expect(r,'MATERIAL_CODE_CONFLICT','conflict');assert.equal(c.expected,correctCode);assert.equal(c.observed,wrongCode);assert(c.message.includes(correctCode)&&c.message.includes(wrongCode));assert.equal(r.rowAudits[0].status,'abnormal');assert.equal(r.rowAudits[0].materialCode,wrongCode);assert(r.rowAudits[0].materialCandidates.some(m=>m.code===correctCode));});
 test('direct matching code and package alias are verified',()=>{const r=run([{...row,'物料编码':correctCode}]);expect(r,'MATERIAL_CODE_MATCH','passed');assert.equal(r.rowAudits[0].status,'normal');});
 test('existing wrong code with different record still conflicts when reverse identity is unique',()=>{const r=run([row],[standard,{...standard,material_code:wrongCode,model:'OTHER-CRYSTAL'}]);const c=expect(r,'MATERIAL_CODE_CONFLICT','conflict');assert(c.message.includes('OTHER-CRYSTAL'));});

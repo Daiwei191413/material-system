@@ -37,7 +37,11 @@ function materialChecks(result){return result.checks.filter(c=>/^MATERIAL_CODE|^
    await page.locator('#reviewSourceFile').setInputFiles(file('controlled-source.xlsx'));await page.waitForFunction(()=>BOM_REVIEW_UI.state.source?.valid);
    const result=await runUnchanged(page);
    const y4=result.rowAudits.find(r=>r.refs==='Y4'),y5=result.rowAudits.find(r=>r.refs==='Y5'),y6=result.rowAudits.find(r=>r.refs==='Y6');
-   assert.equal(y4.status,'abnormal');assert.equal(y5.status,'normal');assert.equal(y6.status,'unverified');
+   assert.equal(y4.status,'abnormal');assert.equal(y6.status,'unverified');
+   // Y4 and Y5 share a model and footprint, so the merge suggestion still needs review.
+   assert.equal(y5.status,'unverified');
+   assert(y5.checks.some(c=>c.rule==='MATERIAL_CODE_MATCH'&&c.outcome==='passed'));
+   assert.deepEqual(y5.checks.filter(c=>c.outcome==='pending').map(c=>c.rule),['DUPLICATE_MATERIAL_ROWS']);
    assert(y4.checks.some(c=>c.rule==='MATERIAL_CODE_CONFLICT'&&c.expected===correctCode));
    assert.equal(y4.materialCode,wrongCode);assert(y4.materialCandidates.some(c=>c.code===correctCode));
    const visible=await page.locator('#reviewResultBody').innerText();assert(visible.includes('物料编码：'+wrongCode)&&visible.includes(correctCode));

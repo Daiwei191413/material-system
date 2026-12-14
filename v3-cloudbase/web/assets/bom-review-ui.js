@@ -180,6 +180,9 @@
       return '<label>'+html(h||E.column(c)+'列')+(group&&new Set(rows.map(function(r){return E.text(r.raw[c]);})).size>1?'<strong class="review-edit-diff"> 原行存在差异</strong>':'')+'<textarea data-edit-col="'+c+'" '+(group&&['位号','数量'].indexOf(f)>=0?'readonly':'')+'>'+html(value)+'</textarea></label>';
     }).join('');
     var missing=E.FIELDS.filter(function(f){return d.mapping[f]==null;}).map(function(f){return '<label>'+html(f)+'（补充列）<textarea data-edit-add="'+html(f)+'"></textarea></label>';}).join('');
+    var correction = !group && state.result.checks.find(function(check){
+      return check.key === key && check.rule === 'MATERIAL_CODE_CONFLICT' && check.suggestedCode;
+    });
     el('reviewEditContent').innerHTML='<h3 id="reviewEditTitle">'+(group?'编辑并确认同料归并':'修改本行')+'</h3><p>仅修改本次BOM工作副本。保存后自动重新审查；本次确认不会放行其他检查项。</p>'
       +'<p>'+html(group?'原行 '+rows.map(function(r){return r.row;}).join('、')+' → 保留第 '+base.row+' 行；位号 '+group.refs.join('、')+'；数量 '+group.quantity:'第 '+base.row+' 行 · '+base.values['位号'])+'</p>'
       +(group?'<div class="review-coverage">请逐项核实功率、精度、耐压、品牌、采购编号及装配要求。'+html(group.reasons.join('；'))+'</div>':'')
@@ -188,6 +191,24 @@
       +(missing?'<details><summary>补充未提供的字段</summary><div class="review-edit-grid">'+missing+'</div></details>':'')
       +'<div class="review-edit-grid"><label>确认人<input id="reviewEditReviewer" autocomplete="name" value="'+html(window.BOM_API&&window.BOM_API.user&&window.BOM_API.user.username||'')+'"></label><label>修改 / 归并依据<textarea id="reviewEditReason" placeholder="例如：依据图纸或规格书确认功率、精度及采购要求一致"></textarea></label></div>'
       +'<label class="review-edit-confirm"><input type="checkbox" id="reviewEditConfirmed">'+(group?'我已核对原行差异与装配要求，确认这些位号使用同一物料，并认可上方归并内容。':'我已核对修改内容及依据，确认保存到本次BOM。')+'</label>';
+    if (correction) {
+      var codeInput = el('reviewEditContent').querySelector('[data-edit-col="'+d.mapping['物料编码']+'"]');
+      var hint = document.createElement('div');
+      hint.className = 'review-coverage';
+      hint.textContent = correction.message + ' ';
+      var apply = document.createElement('button');
+      apply.type = 'button';
+      apply.className = 'review-detail-button';
+      apply.textContent = '填入建议编码 ' + correction.suggestedCode;
+      apply.onclick = function(){
+        if (!currentResult()) return;
+        codeInput.value = correction.suggestedCode;
+        if (!el('reviewEditReason').value.trim()) el('reviewEditReason').value = correction.message;
+        codeInput.focus();
+      };
+      hint.appendChild(apply);
+      el('reviewEditContent').querySelector('details').before(hint);
+    }
     el('reviewEditError').textContent='';el('reviewEditDialog').showModal();
   }
   async function saveEdit(){

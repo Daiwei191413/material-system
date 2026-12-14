@@ -4,7 +4,7 @@
   else root.BOMReview = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this, function(){
   'use strict';
-  var VERSION = '1.5.1';
+  var VERSION = '1.6.0';
   var ALIASES = {
     '物料编码':['物料编码','料号','Part Number'], '物料名称':['物料名称','名称','Description','物料描述'],
     '型号':['型号','Comment','Comment型号','Value','value','规格型号','Part'],
@@ -206,16 +206,43 @@
     var p=packageInfo(raw);
     return p&&p.standard&&/^\d+$/.test(p.key)&&!materialPackageHasUnit(raw)?p.key:materialKey(raw).replace(/[_()\-]/g,'');
   }
+  // A footprint can append the part stem to a package name. Never discard dimensions or pitch.
+  function modelNamedPackage(raw, libraryPackage, model){
+    var named = materialKey(raw).match(/^((?:QFN|DFN|LQFP|TQFP|QFP|SOP|SSOP|TSSOP|SOIC|BGA)-?\d{1,4})_(.+)$/);
+    if (!named || materialPackageKey(named[1]) !== materialPackageKey(libraryPackage)) return false;
+    var stem = named[2], full = materialKey(model);
+    if (stem.length < 5 || !/[A-Z]/.test(stem) || !/\d/.test(stem)) return false;
+    return stem === full || stem === full.replace(/-\d+$/, '');
+  }
+  function codeDifference(actual, expected){
+    var a = materialKey(actual), b = materialKey(expected);
+    if (a.length !== b.length) return '';
+    var differences = [];
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] === b[i]) continue;
+      var pair = a[i] + b[i];
+      var similar = /^(1I|I1|0O|O0)$/.test(pair);
+      var from = similar ? (/\d/.test(a[i]) ? '数字 ' : '字母 ') : '';
+      var to = similar ? (/\d/.test(b[i]) ? '数字 ' : '字母 ') : '';
+      differences.push('第' + (i+1) + '位 ' + from + a[i] + ' → ' + to + b[i]);
+    }
+    return differences.join('、');
+  }
   function materialLibraryIndex(library){
-    var records=[],seen=new Set(),byCode=new Map(),byIdentity=new Map();
+    var records=[],seen=new Set(),byCode=new Map(),byIdentity=new Map(),byModel=new Map();
     ((library&&library.records)||[]).forEach(function(raw){
       var item={code:text(raw.material_code||raw['物料编码']),model:text(raw.model||raw['型号']),package:text(raw.package||raw['封装']),specification:text(raw.specification||raw['参数描述']),brand:text(raw.brand||raw['品牌']),name:text(raw.name||raw['物料名称'])};
       if(!item.code)return;
       var signature=JSON.stringify(item);if(seen.has(signature))return;seen.add(signature);records.push(item);
       var key=materialKey(item.code);if(!byCode.has(key))byCode.set(key,[]);byCode.get(key).push(item);
+      if (item.model) {
+        var modelKey = materialKey(item.model);
+        if (!byModel.has(modelKey)) byModel.set(modelKey, []);
+        byModel.get(modelKey).push(item);
+      }
       if(item.model&&item.package){key=materialKey(item.model)+'|'+materialPackageKey(item.package);if(!byIdentity.has(key))byIdentity.set(key,[]);byIdentity.get(key).push(item);}
     });
-    return {records:records,byCode:byCode,byIdentity:byIdentity,ready:!!library&&library.status==='ready'&&records.length>0};
+    return {records:records,byCode:byCode,byIdentity:byIdentity,byModel:byModel,ready:!!library&&library.status==='ready'&&records.length>0};
   }
   function duplicateMaterialIdentity(row){
     var v=row.values,model=text(v['型号']),pkg=text(v['封装']),p=packageInfo(pkg);
@@ -331,6 +358,10 @@
       if(materialLibrary&&doc.mapping['物料编码']!=null){
         var identityKey=materialKey(v['型号'])+'|'+materialPackageKey(v['封装']);
         var candidates=materials.ready?(materials.byIdentity.get(identityKey)||[]):[];
+        var sameModels = materials.ready ? materials.byModel.get(materialKey(v['型号'])) || [] : [];
+        var namedPackage = !candidates.length && sameModels.length === 1 &&
+          modelNamedPackage(v['封装'], sameModels[0].package, v['型号']);
+        if (namedPackage) candidates = sameModels;
         var candidateCodes=unique(candidates.map(function(m){return m.code;}));
         var current=materials.ready?(materials.byCode.get(materialKey(material))||[]):[];
         var origin=(materialLibrary.source||'公司标准库')+'（本次同步状态：'+materialStatus+'；'+materials.records.length+'条编码记录）';
@@ -340,16 +371,36 @@
         else if(!materials.ready)codeCheck=emit(row,'MATERIAL_LIBRARY_UNAVAILABLE','pending','物料编码','公司标准库未完成同步或没有可用编码记录，当前编码 '+material+' 尚未核对；请完成库同步后重新审查','',origin);
         else if(current.length>1)codeCheck=emit(row,'MATERIAL_CODE_AMBIGUOUS','pending','物料编码','标准库中编码 '+material+' 对应多条不同资料，无法唯一确定；请管理员核对库记录',currentSummary,origin);
         else if(candidateCodes.length===1&&materialKey(candidateCodes[0])!==materialKey(material)&&materials.byCode.get(materialKey(candidateCodes[0])).length===1&&(!current.length||materialKey(current[0].model)!==materialKey(v['型号']))){
-          codeCheck=emit(row,'MATERIAL_CODE_CONFLICT','error','物料编码','当前编码 '+material+' 与标准库按型号 '+text(v['型号'])+'、封装 '+text(v['封装'])+' 唯一匹配的编码 '+candidateCodes[0]+' 不一致'+(currentSummary?'；当前编码在库中对应：'+currentSummary:'；当前编码在标准库中未找到'),candidateCodes[0],origin);
+          var suggested = candidateCodes[0];
+          var difference = codeDifference(material, suggested);
+          var packageBasis = text(v['封装']) + (namedPackage ? '（标准库封装 ' + candidates[0].package + '，后缀与型号主体一致）' : '');
+          var reason = '物料编码错误：当前编码 ' + material + '，建议编码 ' + suggested
+            + (difference ? '；差异：' + difference : '')
+            + '；标准库按型号 ' + text(v['型号']) + '、封装 ' + packageBasis + ' 唯一匹配'
+            + (currentSummary ? '；当前编码在库中对应：' + currentSummary : '；当前编码在标准库中未找到');
+          codeCheck = emit(row,'MATERIAL_CODE_CONFLICT','error','物料编码',reason,suggested,origin);
+          codeCheck.suggestedCode = suggested;
         }else if(current.length===1){
           var m=current[0],sameModel=materialKey(m.model)===materialKey(v['型号']),samePackage=!!m.package&&materialPackageKey(m.package)===materialPackageKey(v['封装']);
-          if(sameModel&&samePackage&&m.model&&text(v['型号']))codeCheck=emit(row,'MATERIAL_CODE_MATCH','matched','物料编码','公司物料编码 '+material+' 对应的型号、封装与当前行一致；其他规格仍按各检查项核验',currentSummary,origin);
+          if (sameModel && namedPackage) {
+            codeCheck = emit(row,'MATERIAL_CODE_MATCH','matched','物料编码',
+              '编码及型号与标准库一致，封装名称含标准库封装 ' + m.package + ' 及型号主体；实际焊盘尺寸仍需单独核实',currentSummary,origin);
+          } else if(sameModel&&samePackage&&m.model&&text(v['型号']))codeCheck=emit(row,'MATERIAL_CODE_MATCH','matched','物料编码','公司物料编码 '+material+' 对应的型号、封装与当前行一致；其他规格仍按各检查项核验',currentSummary,origin);
           else{
             var actualPackage=packageInfo(v['封装']),libraryPackage=packageInfo(m.package);
             var physicalConflict=sameModel&&!materialPackageHasUnit(v['封装'])&&!materialPackageHasUnit(m.package)&&actualPackage&&libraryPackage&&actualPackage.standard&&libraryPackage.standard&&/^\d+$/.test(actualPackage.key)&&/^\d+$/.test(libraryPackage.key)&&actualPackage.key!==libraryPackage.key;
             codeCheck=emit(row,physicalConflict?'MATERIAL_CODE_PACKAGE_CONFLICT':'MATERIAL_CODE_IDENTITY',physicalConflict?'error':'pending','物料编码','编码 '+material+' 的标准库资料与当前型号/封装未能一致对应；需核实型号别名、实际封装或编码'+(candidateCodes.length>1?'；当前型号封装有多个候选编码：'+candidateCodes.join('、'):''),currentSummary,origin);
           }
-        }else codeCheck=emit(row,candidateCodes.length>1?'MATERIAL_CODE_CANDIDATES':'MATERIAL_CODE_UNKNOWN','pending','物料编码','标准库未找到当前编码 '+material+(candidateCodes.length>1?'；型号和封装对应多个候选编码，不能自动确定':'，且无法按型号及封装唯一确定编码')+'；需管理员核对或补充依据',candidateCodes.join(' / '),origin);
+        } else {
+          if (!candidates.length) candidates = sameModels;
+          var possible = candidates.map(function(item){return item.code + '（' + (item.package || '封装未提供') + '）';});
+          var why = !possible.length ? '未找到相同型号的编码记录'
+            : possible.length > 1 ? '相同型号存在多个候选，请核实封装及规格'
+            : namedPackage || candidateCodes.length ? '候选编码对应多条库记录，请核实'
+            : '型号相同，当前封装 ' + (text(v['封装']) || '未提供') + ' 无法与标准库封装确认一致';
+          codeCheck = emit(row, possible.length > 1 ? 'MATERIAL_CODE_CANDIDATES' : 'MATERIAL_CODE_UNKNOWN',
+            'pending','物料编码','标准库未找到当前编码 ' + material + '；' + why,possible.join(' / '),origin);
+        }
         if(codeCheck)codeCheck.materialCandidates=candidates;
       }
       if(material&&role!=='alternative'){if(!codes.has(material))codes.set(material,[]);codes.get(material).push(row);}

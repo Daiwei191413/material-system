@@ -3,7 +3,13 @@
   else root.BOMReviewEdit=factory(root.BOMReview);
 })(typeof globalThis!=='undefined'?globalThis:this,function(E){
   'use strict';
-  function clone(value){return JSON.parse(JSON.stringify(value));}
+  function clone(value){
+    var copy = JSON.parse(JSON.stringify(value));
+    // BIFF workbooks share one property bag. Splitting it makes SheetJS serialize
+    // internal metadata such as the FMTID array as user-defined XLSX properties.
+    if (value.Sheets && value.Props && value.Props === value.Custprops) copy.Custprops = copy.Props;
+    return copy;
+  }
   function change(item,options,X){
     var doc=item.doc, keys=options.keys||[], merge=keys.length>1;
     if(!options.confirmed||!E.text(options.reviewer)||!E.text(options.reason))throw new Error('请填写确认人和修改依据，并勾选确认。');
