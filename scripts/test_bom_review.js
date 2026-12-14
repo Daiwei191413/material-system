@@ -11,6 +11,25 @@ function doc(rows,name='sample.xlsx'){
 }
 function row(ref='C18',model='0R',pkg='SC0201',spec='电阻 0Ω SMD 0201') {return {'位号':ref,'型号':model,'封装':pkg,'参数描述':spec,'数量':'1'};}
 function has(result,rule,status){return result.checks.some(c=>c.rule===rule&&(!status||status===c.status));}
+const coil=row('L4','LQW15AN22NJ00D','SL0402','绕线电感，22nH，0402，±5%，310mA');
+const checkedCoil=E.analyze(doc([coil]));
+assert(has(checkedCoil,'PACKAGE','matched'));
+assert(has(checkedCoil,'QUANTITY_REF','matched'));
+assert(has(checkedCoil,'MODEL_EVIDENCE','coverage'));
+assert.equal(checkedCoil.rowAudits[0].status,'normal');
+const wrongCoil=E.analyze(doc([{...coil,'封装':'SL0201','位号':'L4,L5'}]));
+assert(has(wrongCoil,'PACKAGE_CONFLICT','error'));
+assert(has(wrongCoil,'QUANTITY_REF','error'));
+assert(has(E.analyze(doc([{...coil,'参数描述':'绕线电感，22nH，310mA'}])),'PACKAGE_EVIDENCE','pending'));
+const bead=row('L1','BLM03PX121SN1D','SL0201','磁珠，120欧@100MHz，0201封装');
+assert(has(E.analyze(doc([bead])),'PACKAGE','matched'));
+const revisionBook=X.utils.book_new();
+X.utils.book_append_sheet(revisionBook,X.utils.aoa_to_sheet([['BOM版本： V1.2'],headers,headers.map(h=>({...coil,'参数描述':'板卡版本：V1.0'})[h]??'')]),'单板BOM');
+X.utils.book_append_sheet(revisionBook,X.utils.aoa_to_sheet([['BOM版本： V1.2']]),'封面');
+assert(!has(E.analyze(E.readWorkbook(revisionBook,X,{})),'VERSION_CONFLICT'));
+revisionBook.Sheets['封面'].A1.v='BOM版本： V1.1';
+delete revisionBook.Sheets['封面'].A1.w;
+assert(has(E.analyze(E.readWorkbook(revisionBook,X,{})),'VERSION_CONFLICT','warning'));
 let r=E.analyze(doc([row()]));
 assert(!has(r,'TYPE_CONFLICT'));assert(!has(r,'PACKAGE_CONFLICT'));assert(has(r,'PARAMETERS_MISSING','pending'));
 assert(Array.isArray(r.coreIssues));assert.equal(typeof r.categoryCounts.model,'number');

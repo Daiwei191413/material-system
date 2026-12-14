@@ -24,8 +24,8 @@ assert(edgePath, 'Microsoft Edge executable not found; set EDGE_PATH to run this
 
 const repoRoot = path.resolve(__dirname, '..');
 const targets = [
-  ['domestic', 'v3-cloudbase/web/index.html', 'V1.0.76'],
-  ['overseas', 'v3-legacy/index.html', 'V3.0.100'],
+  ['domestic', 'v3-cloudbase/web/index.html', 'V1.0.77'],
+  ['overseas', 'v3-legacy/index.html', 'V3.0.101'],
 ];
 
 (async () => {

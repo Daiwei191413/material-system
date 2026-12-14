@@ -83,30 +83,34 @@
       var duplicateOption=el('reviewFilter').querySelector('option[value=duplicates]');if(duplicateOption)duplicateOption.textContent='同料归一化（'+(r.duplicateGroups||[]).length+'组）';
       el('reviewSummary').innerHTML=[
         [r.auditCounts.total,'物料行','review-total','all'],
-        [r.auditCounts.normal,'自动检查通过','review-pass','normal'],
+        [r.auditCounts.normal,'未发现异常','review-pass','normal'],
         [r.auditCounts.confirmed||0,'人工已确认','review-confirmed','confirmed'],
         [r.auditCounts.unverified,'待核实','review-unverified','unverified'],
         [r.auditCounts.abnormal,'明确冲突','review-abnormal','abnormal']
       ].map(function(item){return '<button type="button" class="review-metric review-metric-button '+item[2]+'" data-review-filter="'+item[3]+'" aria-label="查看'+item[1]+'明细"><strong>'+item[0]+'</strong><span>'+item[1]+'</span></button>';}).join('');
       var conflicts=r.auditCounts.abnormal+(files.abnormal||0), pending=r.auditCounts.unverified+(files.unverified||0);
+      var wrongCodes=r.coreIssues.filter(function(check){return check.rule==='MATERIAL_CODE_CONFLICT';});
       el('reviewConclusion').className='review-result-note '+(conflicts?'review-result-fail':pending?'review-result-pending':'review-result-pass');
-      el('reviewConclusion').innerHTML='<strong>'+html(conflicts?'存在明确冲突，请按具体检查项修正后复审':pending?'存在待核实事项，请补充依据或核对确认记录':'当前检查未发现未处理事项')+'</strong>'
-        +'<p>自动检查通过仅代表当前规则覆盖的项目相符；人工确认保留具体范围，未核实的参数仍单独列出。</p>'
-        +'<p>'+html(r.officialVerification||'本次审查不等同于逐颗官方参数核验，请查看每行检查范围。')+'</p>'
+      el('reviewConclusion').innerHTML='<strong>'+html(conflicts?'存在明确冲突，请修正后复审':pending?'存在待核实事项':'本次检查未发现异常')+'</strong>'
+        +(wrongCodes.length?'<details open><summary><strong>物料编码错误 '+wrongCodes.length+' 项</strong></summary><ul>'+wrongCodes.map(function(check){
+          return '<li><button type="button" class="review-action-link" data-review-evidence="'+html(check.id)+'">第'+html(check.row)+'行 '+html(check.refs)+'</button> '+html(check.cell)+'　<strong>'+html(check.observed)+' → '+html(check.suggestedCode)+'</strong></li>';
+        }).join('')+'</ul></details>':'')
+        +'<p>检查范围包括物料编码与型号、位号与数量，以及常规阻容感的封装。'+(r.source?'已提供原始BOM供对照。':'位号和数量按当前表核对。')+'</p>'
+        +'<details><summary>查看核对范围与依据</summary><p>'+html(r.officialVerification)+'</p></details>'
         +'<p class="review-file-counts">文件范围另计：明确冲突 '+(files.abnormal||0)+' 项，待核实 '+(files.unverified||0)+' 项，不计入物料行统计。</p>';
       el('reviewFilter').value=conflicts?'abnormal':pending?'unverified':r.auditCounts.confirmed?'confirmed':'normal';
       el('reviewEvidence').hidden=true;renderResults();message('审查完成。已自动显示当前最需要处理的明细；也可点击顶部统计卡切换结果。');
     }catch(error){invalidate();message('无法完成审查：'+error.message,'error');}
   }
-  var auditLabels={abnormal:'明确冲突',unverified:'待核实',normal:'自动检查通过',confirmed:'人工已确认'};
-  var outcomeLabels={conflict:'明确冲突',pending:'待核实',passed:'自动检查通过',confirmed:'人工已确认'};
+  var auditLabels={abnormal:'明确冲突',unverified:'待核实',normal:'未发现异常',confirmed:'人工已确认'};
+  var outcomeLabels={conflict:'明确冲突',pending:'待核实',passed:'自动检查通过',confirmed:'人工已确认',coverage:'未核对'};
   function listText(value){return Array.isArray(value)?value.map(E.text).filter(Boolean).join('；'):E.text(value);}
   function confirmationText(c){return c?[c.action,c.time?'确认时间：'+c.time:''].filter(Boolean).join('；'):'';}
   function outcome(c){return c.outcome||(c.status==='matched'?'passed':c.status==='error'?'conflict':'pending');}
   function rowChecks(a){
     return a.checks||state.result.checks.filter(function(c){return a.scope==='file'?(a.checkIds||[]).indexOf(c.id)>=0:c.key===a.key;});
   }
-  function rowFields(a){return Array.from(new Set((a.abnormalFields||[]).concat(a.pendingFields||[]))).join('、');}
+  function rowFields(a){return (a.status==='abnormal'?a.abnormalFields:a.pendingFields||[]).join('、');}
   function rowEvidence(a){return listText(a.evidence)||Array.from(new Set(rowChecks(a).map(function(c){return c.source;}).filter(Boolean))).join('；');}
   function rowConfirmations(a){return rowChecks(a).map(function(c){return confirmationText(c.confirmation);}).filter(Boolean).join('；');}
   function renderResults(){
@@ -119,7 +123,6 @@
       var checks=rowChecks(a), attr=checks.length?'data-review-evidence="'+html(checks[0].id)+'"':'data-review-row="'+html(a.id)+'"';
       var line='<button type="button" class="review-action-link" '+attr+'>'+(a.scope==='file'?'文件范围':'第'+html(a.row)+'行')+'</button>';
       var fields=rowFields(a), reason=(fields?'<strong>涉及字段：'+html(fields)+'</strong><br>':'')+html(a.finding||'请展开检查项查看核对范围');
-      if(a.uncovered&&a.uncovered.length)reason+='<div class="review-coverage"><strong>尚未覆盖：</strong>'+html(listText(a.uncovered))+'</div>';
       var basis=html(rowEvidence(a)||'未提供可用对照依据');
       if(a.expected)basis+='<div class="review-suggestion"><strong>对照内容：</strong>'+html(a.expected)+'</div>';
       if(a.suggestion)basis+='<div class="review-suggestion"><strong>建议：</strong>'+html(a.suggestion)+'</div>';
@@ -134,6 +137,8 @@
     var audit=state.result.auditRows.find(function(a){return rowId?a.id===rowId:c&&(a.scope==='file'?(a.checkIds||[]).indexOf(c.id)>=0:a.key===c.key);});
     if(!audit)return;
     var row=state.primary.doc.rows.find(function(x){return x.key===audit.key;}), checks=rowChecks(audit);
+    var priority={conflict:0,pending:1,confirmed:2,passed:3,coverage:4};
+    checks=checks.slice().sort(function(a,b){return priority[outcome(a)]-priority[outcome(b)];});
     el('reviewEvidence').hidden=false;
     el('reviewEvidence').innerHTML='<h4>'+(audit.scope==='file'?'文件范围':'第 '+html(audit.row)+' 行')+' · '+html(audit.refs||audit.model||'核对详情')+'</h4>'
       +'<p>已检查字段：'+html(listText(audit.checkedFields)||'请查看下方检查项')+'</p>'
