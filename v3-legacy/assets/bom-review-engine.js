@@ -4,7 +4,7 @@
   else root.BOMReview = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this, function(){
   'use strict';
-  var VERSION = '1.8.0';
+  var VERSION = '1.9.0';
   var ALIASES = {
     '物料编码':['物料编码','料号','Part Number'], '物料名称':['物料名称','名称','Description','物料描述'],
     '型号':['型号','Comment','Comment型号','Value','value','规格型号','Part'],
@@ -181,13 +181,20 @@
     var name=text(v['物料名称']).normalize('NFKC');
     var model=text(v['型号']).normalize('NFKC');
     var spec=text(v['参数描述']).normalize('NFKC');
-    if(/(?:屏蔽罩(?:上盖|底框)?|屏蔽盖|屏蔽框|shield(?:ing)?\s*(?:can|cover|frame))$/i.test(name||model))return '屏蔽罩';
-    if(/(?:PCB(?:板)?|印制电路板|印刷电路板|裸板|光板)$/i.test(name||model)||/^类别\s*:\s*PCB\b/i.test(spec))return 'PCB';
-    if(/磁珠|共模|耦合电感|功率电感|射频电感|滤波器|压敏|热敏|光敏|可调|电位器|排阻|排容|电阻阵列|电容阵列|电解|钽电容|超级电容|安规电容|ferrite|choke|thermistor|varistor|electrolytic|tantalum|supercapacitor|power inductor/i.test([name,model,spec].join(' ')))return '';
-    var type=(name||spec.split(/[,，;；:]/)[0]).replace(/\s+/g,'');
-    type=type.replace(/\((?:MLCC|贴片|陶瓷|SMD|电容|电阻|电感)\)$/i,'');
-    if(/^(?:常规|普通|贴片|片式|贴片式|SMD|多层|独石|陶瓷|瓷片|积层|厚膜|薄膜|绕线|叠层|高频|精密|固定|金属膜)*(?:电容器?|电阻器?|电感器?|MLCC|capacitor|resistor|inductor)$/i.test(type))return '常规阻容感';
-    if(!name && (modelNominal || /^(?:MLCC|陶瓷电容|贴片电容|厚膜电阻|薄膜电阻|绕线电感|贴片电感)(?:\s|[,，]|$)/i.test(spec)))return '常规阻容感';
+    // 优先看物料本身的类别。晶体的负载电容、MOS 管的导通电阻都只是参数。
+    var categoryMatch=spec.match(/^(?:物料类别|类别|类型)\s*:\s*([^,;|\n]+)/);
+    var category=categoryMatch ? categoryMatch[1].trim() : '';
+    var type=name || category || spec.split(/[,;:|\s]/)[0];
+    type=type.replace(/\s*\((?:MLCC|贴片|陶瓷|SMD|电容|电阻|电感)\)$/i,'').trim();
+    var part=name || category || model;
+    if(/(?:屏蔽罩(?:上盖|底框)?|屏蔽盖|屏蔽框|shield(?:ing)?\s*(?:can|cover|frame))$/i.test(part))return '屏蔽罩';
+    if(/(?:PCB(?:板)?|印制电路板|印刷电路板|裸板|光板|printed circuit board)$/i.test(part)||/^PCB$/i.test(category))return 'PCB';
+    if(/磁珠|滤波器|ferrite\s*bead|\bfilter\b/i.test(type))return '';
+    if(!name && !category && /(?:负载电容|输入电容|输出电容|导通电阻|直流电阻|绝缘电阻|接触电阻|漏电感)$/.test(type))return '';
+    if(/(?:电容器?|排容|电容阵列|MLCC|\b(?:super)?capacitor(?: array)?)$/i.test(type))return '电容';
+    if(/(?:电阻器?|排阻|电阻阵列|\b(?:resistor(?: array)?|thermistor|varistor))$/i.test(type))return '电阻';
+    if(/(?:电感器?|\binductor)$/i.test(type))return '电感';
+    if(!name && !category && modelNominal && !/磁珠|滤波器|ferrite|choke/i.test(model+' '+spec))return '阻容感';
     return '';
   }
   function hasReviewBrand(raw){
@@ -652,7 +659,7 @@
     var fileCounts={abnormal:fileAudits.filter(function(a){return a.status==='abnormal';}).length,unverified:fileAudits.filter(function(a){return a.status==='unverified';}).length};
     var settings=JSON.parse(JSON.stringify({roles:options.roles||{},bindings:options.bindings||{},actuals:options.actuals||[]}));
     if(materialLibrary)settings.materialLibrary={status:materialLibrary.status,count:materials.records.length,source:materialLibrary.source||'公司标准库'};
-    return {version:VERSION,time:new Date().toISOString(),document:{name:doc.name,hash:doc.hash,sheet:doc.sheet,headerRow:doc.headerRow,rows:doc.rows.length},source:source?{name:source.name,hash:source.hash,sheet:source.sheet}:null,checks:checks,duplicateGroups:duplicateGroups,issues:issues,coreIssues:coreIssues,advisories:advisories,rowAudits:rowAudits,auditRows:auditRows,auditCounts:auditCounts,fileCounts:fileCounts,categoryCounts:categoryCounts,counts:counts,affectedRows:unique(coreIssues.map(function(c){return c.key;}).filter(Boolean)).length,affectedRefs:unique([].concat.apply([],coreIssues.map(function(c){return refs(c.refs||c.expected).values;}))).length,sourceCoverage:source?{matchedRefs:matchedRefs.size,totalRefs:seenRefs.size}:null,settings:settings,conclusion:coreIssues.length?'发现'+auditCounts.abnormal+'行明确冲突，文件范围冲突'+fileCounts.abnormal+'项':advisories.length?'当前存在待核实事项，详见逐行依据':'当前规则覆盖的检查项通过',officialVerification:'本次执行BOM字段一致性及公司规则检查。常规电容、电阻、电感、PCB、屏蔽罩可不填品牌，其他器件检查品牌是否填写，不核验品牌真伪。'+(materialLibrary?'公司物料编码依据本次已加载标准库核对（状态：'+materialStatus+'，'+materials.records.length+'条编码记录）。':'未接入公司物料编码核对。')+'未重新联网核验全部商品参数；人工确认按事项承接，未覆盖范围逐行列出。'};
+    return {version:VERSION,time:new Date().toISOString(),document:{name:doc.name,hash:doc.hash,sheet:doc.sheet,headerRow:doc.headerRow,rows:doc.rows.length},source:source?{name:source.name,hash:source.hash,sheet:source.sheet}:null,checks:checks,duplicateGroups:duplicateGroups,issues:issues,coreIssues:coreIssues,advisories:advisories,rowAudits:rowAudits,auditRows:auditRows,auditCounts:auditCounts,fileCounts:fileCounts,categoryCounts:categoryCounts,counts:counts,affectedRows:unique(coreIssues.map(function(c){return c.key;}).filter(Boolean)).length,affectedRefs:unique([].concat.apply([],coreIssues.map(function(c){return refs(c.refs||c.expected).values;}))).length,sourceCoverage:source?{matchedRefs:matchedRefs.size,totalRefs:seenRefs.size}:null,settings:settings,conclusion:coreIssues.length?'发现'+auditCounts.abnormal+'行明确冲突，文件范围冲突'+fileCounts.abnormal+'项':advisories.length?'当前存在待核实事项，详见逐行依据':'当前规则覆盖的检查项通过',officialVerification:'本次执行BOM字段一致性及公司规则检查。电容、电阻、电感、PCB、屏蔽罩的品牌选填，其他器件检查品牌是否填写，不核验品牌真伪。'+(materialLibrary?'公司物料编码依据本次已加载标准库核对（状态：'+materialStatus+'，'+materials.records.length+'条编码记录）。':'未接入公司物料编码核对。')+'未重新联网核验全部商品参数；人工确认按事项承接，未覆盖范围逐行列出。'};
   }
   return {VERSION:VERSION,FIELDS:FIELDS,ALIASES:ALIASES,text:text,column:column,rowSignature:rowSignature,sourceSignature:sourceSignature,mapping:mapping,detectHeader:detectHeader,readWorkbook:readWorkbook,refs:refs,value:value,equal:equal,packageInfo:packageInfo,specData:specData,assembly:assembly,analyze:analyze};
 });
